@@ -99,7 +99,14 @@ nav a:hover,.up:hover {color:var(--gold)}
 .intro {margin:auto;padding:clamp(128px,15svh,230px) 0 clamp(80px,10svh,160px)}
 .label {color:var(--gold);font:400 clamp(13px,1vw,19px)/1.45 Mono,monospace;text-transform:uppercase;letter-spacing:.15em;display:flex;gap:14px;align-items:center}
 .label::before {content:"";width:32px;height:2px;background:currentColor}
+.status {gap:clamp(8px,1vw,18px);width:fit-content;max-width:100%;text-shadow:0 1px 4px #071a1f}
 .status::before {width:.63em;height:.63em;background:#ffd47c;box-shadow:0 0 12px 2px #ffb23596}
+.meter {
+  width:clamp(60px,20vw,9em);height:.65em;flex-shrink:1;
+  background:linear-gradient(90deg,var(--gold) 35%,#58706b 35%);
+  mask-image:repeating-linear-gradient(90deg,#000 0 4%,transparent 4% 5%);
+}
+.estimate {letter-spacing:.03em;white-space:nowrap;color:var(--white)}
 h1 {
   font:400 clamp(66px,min(7.22vw,12.7svh),150px)/1.08 Reserve,Impact,sans-serif;
   text-transform:uppercase;margin:.24em 0 .25em -.01em;
@@ -272,7 +279,12 @@ footer {background:linear-gradient(transparent,#103032)}
     </div>
   </div>
   <div class="intro wrap">
-    <p class="label status">В разработке</p>
+    <div class="label status" title="Примерная готовность игры к релизу">
+      <span>Ранняя альфа</span>
+      <span class="meter" role="progressbar" aria-label="Готовность игры к релизу"
+            aria-valuenow="35" aria-valuetext="Около 35 процентов"></span>
+      <span class="estimate" aria-hidden="true">≈ 35%</span>
+    </div>
     <h1 lang="en">Reserve <span>Guard</span></h1>
     <p class="lead">Спокойная игра о жизни егеря<br>в российском заповеднике.</p>
     <a href="#game" class="cta">Узнать больше <span class="arrow" aria-hidden="true"></span></a>
@@ -444,9 +456,21 @@ function limb(x,y,kx,ky,ex,ey,color) {
     line(kx,ky,ex,ey,radius,fill);
   }
 }
+// Единица пути — один пиксель спрайта. За цикл каждая нога делает один шаг.
+const stride = 38;
+const contact = .36;
+function footPose(phase) {
+  const reach = stride * contact / 2;
+  // Пока подошва на тропе, компенсируем перемещение корпуса.
+  if (phase < contact) return {offset:reach - stride*phase, lift:0};
+  const t = (phase-contact)/(1-contact);
+  const lift = Math.sin(Math.PI*t);
+  const offset = -reach*Math.cos(Math.PI*t) - 1.5*Math.sin(2*Math.PI*t);
+  return {offset, lift};
+}
 function drawRanger(step, pace, sit, air, now, facing) {
-  const wave = Math.sin(step);
-  const bob = 1.6*pace*wave*wave;
+  const wave = Math.cos(2*Math.PI*(step + .25 - contact/2));
+  const bob = .8*pace*(1-Math.cos(4*Math.PI*(step-contact/2)));
   const hip = 26+6*sit-bob;
   const torso = hip-11+sit*2;
   const lean = 1.6*pace+2*sit+air;
@@ -457,11 +481,11 @@ function drawRanger(step, pace, sit, air, now, facing) {
   ctx.translate(18,0);
   ctx.scale(facing,1);
   function leg(side) {
-    const forward = side*wave*pace;
-    const lift = Math.max(0,-side*Math.cos(step))*pace;
-    const footX = side*2+forward*6+(side>0?3:-2)*air;
+    const pose = footPose((step + (side>0 ? 0 : .5)) % 1);
+    const lift = pose.lift*pace;
+    const footX = side*2*(1-pace)+pose.offset*pace+(side>0?3:-2)*air;
     const footY = 36-lift*5-(side>0?4:6)*air;
-    const kneeX = (side+footX)/2+lift*4+sit*5+air*3;
+    const kneeX = (side+footX)/2+lift*5+sit*5+air*3;
     const kneeY = (hip+footY)/2-lift*2-sit*2;
     limb(side,hip,kneeX,kneeY,footX,footY,side>0?'#465842':'#303f37');
     rect(footX-2,footY-1,5,4,ink);
@@ -522,16 +546,19 @@ const keys = {
 const buttons = [...document.querySelectorAll('.controls button')];
 const inputs = new Map();
 const held = action => [...inputs.values()].includes(action);
-let x = 0, y = 0, vx = 0, vy = 0, facing = 1, step = 0, sit = 0;
+let x = 0, y = 0, vx = 0, vy = 0, facing = 1, step = contact/2, sit = 0;
 let width = 0, scale = 1, jumpAt = -Infinity;
 let frame = 0, last = 0, visible = false, enabled = true;
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
+function strideScale() {
+  return Math.min(1,Math.abs(vx)/95);
+}
 function redraw(now) {
   player.style.transform = 'translateX('+Math.round((x-18)*scale)+'px)';
   canvas.style.transform = 'translateY('+Math.round(-y*scale)+'px)';
   player.style.setProperty('--shadow', String(1-y/85));
-  const pace = Math.min(1,Math.abs(vx)/95);
+  const pace = strideScale();
   drawRanger(step, y ? 0 : pace, sit, Math.min(1,y/9), calm.matches ? 1000 : now, facing);
 }
 function resizeField() {
@@ -562,16 +589,19 @@ function releaseAll() {
   refreshButtons();
 }
 function update(now) {
-  const dt = Math.min((now-last)/1000,.04);
+  const dt = clamp((now-last)/1000,0,.05);
   last = now;
   const direction = Number(held('right')) - Number(held('left'));
   const crouched = held('crouch') && y===0;
   sit = clamp(sit + dt*(crouched ? 8 : -10),0,1);
-  if (direction) facing = direction;
   const speed = 135 * (1-.69*sit);
   vx += clamp(direction*speed-vx,-dt*1080,dt*1080);
   const next = clamp(x+vx*dt,16,width-16);
-  if (y===0) step += Math.abs(next-x)*Math.PI/19;
+  if (vx) facing = Math.sign(vx);
+  if (y===0 && vx) {
+    const distance = Math.abs(next-x);
+    step = (step + distance/(stride*strideScale())) % 1;
+  }
   if (next===16 || next===width-16) vx=0;
   x=next;
   if (y===0 && now-jumpAt<110) {
